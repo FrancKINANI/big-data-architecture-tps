@@ -1,0 +1,22 @@
+name: tp05-redis
+
+services:
+  redis:
+    image: redis:8.8
+    container_name: tp05-redis
+    hostname: redis
+    # Même UID/GID que l'utilisateur hôte : les fichiers restent à vous.
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    init: true
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - ../../.data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 3s

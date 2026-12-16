@@ -1,0 +1,12 @@
+export JAVA_HOME=/opt/java/openjdk
+export HADOOP_HOME=/opt/hadoop
+export HADOOP_CONF_DIR=/opt/hadoop/etc/hadoop
+export HADOOP_COMMON_HOME=/opt/hadoop
+export HADOOP_HDFS_HOME=/opt/hadoop
+export HADOOP_YARN_HOME=/opt/hadoop
+export HADOOP_MAPRED_HOME=/opt/hadoop
+export HADOOP_LOG_DIR=/home/ubuntu/.data/hadoop/logs
+export HADOOP_PID_DIR=/home/ubuntu/.data/hadoop/pids
+export HADOOP_IDENT_STRING=ubuntu
+export YARN_LOG_DIR=/home/ubuntu/.data/hadoop/logs
+export YARN_PID_DIR=/home/ubuntu/.data/hadoop/pids

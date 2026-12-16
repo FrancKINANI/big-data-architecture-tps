@@ -1,0 +1,12 @@
+.data/
+.mongodb/
+.cache/
+.ssh/
+.tmp/
+.archify/
+.bash_history
+tp_nasa/
+**/__pycache__/
+*.crc
+
+rendu_tp*.zip

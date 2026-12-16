@@ -1,0 +1,30 @@
+name: tp04-mongodb
+
+services:
+  mongo:
+    build:
+      context: .
+      # Le démon Docker de cette machine ne résout pas le DNS via 127.0.0.53.
+      network: host
+    image: tp04-mongodb:8.0
+    container_name: tp04-mongo
+    hostname: mongo
+    # Même UID/GID que l'utilisateur hôte : les fichiers créés restent à vous.
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    init: true
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    working_dir: /travail
+    environment:
+      # Les chemins ~/... du PDF pointent vers le dossier du projet.
+      HOME: /travail
+    volumes:
+      - ../..:/travail
+      - ../../.data/mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s

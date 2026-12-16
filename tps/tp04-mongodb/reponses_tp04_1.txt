@@ -1,0 +1,262 @@
+======================================================================
+ TP04 — Interroger le trafic NASA avec MongoDB
+ Big Data et bases de données NoSQL — ISMAGI
+======================================================================
+Environnement utilisé :
+  - MongoDB 8.0 (mongod, mongosh, mongoimport)
+  - Python 3.12
+  - Hadoop
+　 - Fichiers joints : tsv_vers_json.py
+
+
+======================================================================
+ EXERCICE 1 — Préparer les outils et vérifier MongoDB
+======================================================================
+
+Commandes exécutées :
+  python3 --version
+  mongosh --version
+  mongoimport --version
+  mongosh "mongodb://127.0.0.1:27017" --quiet --eval 'db.runCommand({ ping: 1 })'
+
+Résultats obtenus :
+  python3    : Python 3.12.3
+  mongosh    : 2.14.3
+  mongoimport: 100.20.1
+  ping       : { ok: 1 }
+
+
+======================================================================
+ EXERCICE 2 — Créer les données d'entraînement
+======================================================================
+
+Commande exécutée :
+  printf '%s\t%s\n' \
+    01/Jul/1995 1050 02/Jul/1995 750  03/Jul/1995 1900 \
+    04/Jul/1995 2200 05/Jul/1995 950  06/Jul/1995 1750 > trafic.tsv
+
+Contrôles :
+  wc -l trafic.tsv        -> 6 lignes
+  head -n 2 trafic.tsv    -> 01/Jul/1995     1050  
+　　　　　　　　　　　　　02/Jul/1995     750
+
+======================================================================
+ EXERCICE 3 — Convertir le fichier avec Python
+======================================================================
+
+Script : tsv_vers_json.py (joint au rendu)
+
+Commande exécutée :
+  LC_ALL=C python3 tsv_vers_json.py trafic.tsv trafic.jsonl
+
+Résultat obtenu :
+  6 documents générés
+Total : 8600
+
+Contenu de la première ligne de trafic.jsonl :
+{"_id": "1995-07-01", "jour": "1995-07-01", "requetes": 1050}
+{"_id": "1995-07-02", "jour": "1995-07-02", "requetes": 750}
+{"_id": "1995-07-03", "jour": "1995-07-03", "requetes": 1900}
+{"_id": "1995-07-04", "jour": "1995-07-04", "requetes": 2200}
+{"_id": "1995-07-05", "jour": "1995-07-05", "requetes": 950}
+{"_id": "1995-07-06", "jour": "1995-07-06", "requetes": 1750}
+
+Vérification :
+  wc -l trafic.jsonl -> 6 lignes
+
+
+
+======================================================================
+ EXERCICE 4 — Vérifier le JSON puis l'importer
+======================================================================
+
+Commandes exécutées :
+  mongoimport --uri mongodb://127.0.0.1:27017/ismagi_tp04 \
+    --collection trafic_exercice --file trafic.jsonl \
+    --mode upsert --stopOnError
+  mongosh "mongodb://127.0.0.1:27017/ismagi_tp04"
+
+Résultats obtenus :
+  db.getName()                          -> ismagi_tp04
+  show collections                      ->  trafic_exercice
+  db.trafic_exercice.countDocuments({}) -> 6
+  db.trafic_exercice.findOne({ _id: "1995-07-01" })
+    ->  { _id: '1995-07-01', jour: '1995-07-01', requetes: 1050 }
+
+Contrôle : le premier document contient bien le jour 1995-07-01 et
+           le compteur 1050, sous forme de nombre (sans guillemets).
+
+
+======================================================================
+ EXERCICE 5 — Filtrer, projeter et classer
+======================================================================
+
+5.1 Jour du 4 juillet
+  db.trafic_exercice.find(
+    { jour: "1995-07-04" },
+    { _id: 0, jour: 1, requetes: 1 }
+  )
+  Résultat : [ { jour: '1995-07-04', requetes: 2200 } ]
+
+5.2 Jours à 1500 requêtes ou plus, triés
+  db.trafic_exercice.find(
+    { requetes: { $gte: 1500 } },
+    { _id: 0, jour: 1, requetes: 1 }
+  ).sort({ requetes: -1, jour: 1 }).limit(3)
+  Résultat :
+[
+  { jour: '1995-07-04', requetes: 2200 },
+  { jour: '1995-07-03', requetes: 1900 },
+  { jour: '1995-07-06', requetes: 1750 }
+]
+5.3 Seuil 1800
+  db.trafic_exercice.find(
+    { requetes: { $gte: 1800 } },
+    { _id: 0, jour: 1, requetes: 1 }
+  ).sort({ requetes: -1, jour: 1 })
+  Résultat : [
+  { jour: '1995-07-04', requetes: 2200 },
+  { jour: '1995-07-03', requetes: 1900 }
+]
+
+5.4 Les deux jours les moins chargés
+  db.trafic_exercice.find(
+    {},
+    { _id: 0, jour: 1, requetes: 1 }
+  ).sort({ requetes: 1, jour: 1 }).limit(2)
+  Résultat : [
+  { jour: '1995-07-02', requetes: 750 },
+  { jour: '1995-07-05', requetes: 950 }
+]
+
+======================================================================
+ EXERCICE 6 — Manipuler un document d'essai
+======================================================================
+
+Commandes exécutées (collection manipulations) :
+  db.manipulations.insertOne({
+    _id: "jour-demo", jour: "1995-07-01", requetes: 1050
+  })
+  db.manipulations.findOne({ _id: "jour-demo" })
+  db.manipulations.updateOne(
+    { _id: "jour-demo" }, { $set: { requetes: 1100 } }
+  )
+  db.manipulations.findOne({ _id: "jour-demo" })
+  db.manipulations.deleteOne({ _id: "jour-demo" })
+  db.manipulations.findOne({ _id: "jour-demo" })
+
+Résultats à relever :
+  {
+  acknowledged: true,
+  insertedId: null,
+  matchedCount: 1,
+  modifiedCount: 1,
+  upsertedCount: 0
+}
+
+ismagi_tp04> db.manipulations.findOne({ _id: "jour-demo" })
+{ _id: 'jour-demo', jour: '1995-07-01', requetes: 1100 }
+ismagi_tp04> db.manipulations.deleteOne({ _id: "jour-demo" })
+{ acknowledged: true, deletedCount: 1 }
+ismagi_tp04> db.manipulations.findOne({ _id: "jour-demo" })
+null
+
+Questions :
+  a) Différence entre matchedCount et modifiedCount :
+     matchCount indique le nombre de documents inclus dans le filtre et modifiedCount le nombre de documents modifies par le filtre, souvent inferieur ou egale a matchCount
+
+ 
+
+  c) Que renvoie findOne après deleteOne ?
+     null
+
+
+======================================================================
+ EXERCICE 7 — Comparer deux plans de recherche
+======================================================================
+
+Requêtes exécutées :
+  var filtre = { jour: "1995-07-04" }
+
+  var avant = db.trafic_exercice.find(filtre).hint({ $natural: 1 })
+  avant.explain("executionStats").executionStats.totalDocsExamined
+
+  db.trafic_exercice.createIndex({ jour: 1 })
+
+  var apres = db.trafic_exercice.find(filtre).hint({ jour: 1 })
+  apres.explain("executionStats").executionStats.totalDocsExamined
+
+Résultats obtenus :
+  Sans index (parcours naturel) -> totalDocsExamined =  6
+  Avec index sur jour           -> totalDocsExamined =  1
+
+======================================================================
+ EXERCICE 8 — Agréger le trafic
+======================================================================
+
+8.1 Agrégation globale
+  db.trafic_exercice.aggregate([
+    { $group: {
+         _id: null,
+         jours:   { $sum: 1 },
+         total:   { $sum: "$requetes" },
+         minimum: { $min: "$requetes" },
+         maximum: { $max: "$requetes" }
+    } },
+    { $project: { _id: 0 } }
+  ])
+
+  Résultat obtenu :
+    jours   : .........   (attendu : 6)
+    total   : .........   (attendu : 8600)
+    minimum : .........   (attendu : 750)
+    maximum : .........   (attendu : 2200)
+
+8.2 Agrégation avec $match en première étape
+  db.trafic_exercice.aggregate([
+    { $match: { requetes: { $gte: 1500 } } },
+    { $group: {
+         _id: null,
+         jours:   { $sum: 1 },
+         total:   { $sum: "$requetes" },
+         minimum: { $min: "$requetes" },
+         maximum: { $max: "$requetes" }
+    } },
+    { $project: { _id: 0 } }
+  ])
+
+  [ { jours: 6, total: 8600, minimum: 750, maximum: 2200 } ]
+
+======================================================================
+ EXERCICE 9 — Réutiliser le résultat Hadoop
+======================================================================
+
+État : [x] réalisé   [ ] non réalisé
+
+Sortie Hadoop du TP02 utilisée :
+  Entrée HDFS  : /user/ubuntu/tp_nasa/input/NASA_access_log_Jul95
+  Sortie HDFS  : /user/ubuntu/tp_nasa/tp02/par_jour
+  Application  : application_1796746918273_0001 (job terminé avec succès)
+  Compteurs    : Map input records = 1 891 715
+                 Map output records = 1 891 714
+                 Reduce output records = 28
+
+Commandes exécutées :
+  hdfs dfs -getmerge /user/ubuntu/tp_nasa/tp02/par_jour/part-* trafic_hdfs.tsv
+  LC_ALL=C python3 tsv_vers_json.py trafic_hdfs.tsv trafic_hdfs.jsonl
+  mongoimport --uri mongodb://127.0.0.1:27017/ismagi_tp04 \
+    --collection trafic_tp02 --file trafic_hdfs.jsonl \
+    --mode upsert --stopOnError
+
+Conversion Python :
+  28 documents générés
+  Total : 1 891 714
+
+Agrégation MongoDB sur trafic_tp02 :
+  Nombre de jours : 28
+  Total des requêtes : 1 891 714
+  Minimum : 27 121
+  Maximum : 134 203
+
+Comparaison avec le total Python : identique (28 jours, 1 891 714 requêtes).
+Le jeu NASA de juillet 1995 couvre les jours 01 à 28 juillet, d'où 28 groupes.

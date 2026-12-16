@@ -1,0 +1,27 @@
+name: tp-hadoop
+
+services:
+  hadoop:
+    build:
+      context: .
+      # Le démon Docker de cette machine ne résout pas le DNS via 127.0.0.53.
+      network: host
+    image: tp-hadoop:3.5.0
+    container_name: tp-hadoop
+    hostname: hadoop
+    # Même UID/GID que l'utilisateur hôte : les fichiers créés restent à vous.
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    init: true
+    restart: unless-stopped
+    ports:
+      - "9870:9870"   # NameNode (HDFS)
+      - "9864:9864"   # DataNode
+      - "8088:8088"   # ResourceManager (YARN)
+      - "8042:8042"   # NodeManager
+    working_dir: /home/ubuntu
+    environment:
+      HOME: /home/ubuntu
+      AUTO_START_HADOOP: "1"
+    volumes:
+      # Tout le dossier du projet = ~ de l'utilisateur dans le conteneur.
+      - ../..:/home/ubuntu

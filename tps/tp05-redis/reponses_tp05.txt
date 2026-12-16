@@ -1,0 +1,278 @@
+TP 05 — Redis et choix d'un modèle NoSQL
+Big Data et bases de données NoSQL — réponses
+
+Environnement
+-------------
+Pas d'installation sur la machine hôte : Redis tourne dans un conteneur Docker
+(image officielle redis:8.8), lancé par `make tp05-up`. Les commandes du PDF
+qui utilisent `redis-cli` sont exécutées ainsi :
+
+  make tp05-cli                       # redis-cli interactif
+  docker compose -f environnements/tp05-redis/docker-compose.yml exec redis redis-cli ...
+
+Le serveur écoute sur 127.0.0.1:6379 et ses données sont conservées dans
+.data/redis. Le script tps/tp05-redis/executer_tp05.sh rejoue tous les exercices.
+Sorties relevées le 16/12/2026 avec redis-cli 8.8.6.
+
+Exercice 1 — Préparer Redis
+----------------------------
+$ redis-cli --version
+redis-cli 8.8.6
+
+$ redis-cli -h 127.0.0.1 -p 6379 PING
+PONG
+
+Le client et le serveur sont fournis par l'image : `apt install` et
+`systemctl start` sont inutiles ici. `PING` renvoie PONG, donc le serveur
+répond sur l'adresse locale et le port 6379.
+
+Exercice 2 — Lire et écrire une paire clé-valeur
+-------------------------------------------------
+$ SET tp05:cache:trafic:1995-07-01 1050
+OK
+$ GET tp05:cache:trafic:1995-07-01
+1050
+$ EXISTS tp05:cache:trafic:1995-07-01
+1
+$ TYPE tp05:cache:trafic:1995-07-01
+string
+$ TTL tp05:cache:trafic:1995-07-01
+-1
+
+TTL = -1 : la clé existe mais n'a aucune échéance.
+
+Lecture avant création, puis écriture et suppression de la clé du 2 juillet :
+
+$ GET tp05:cache:trafic:1995-07-02
+(nil)
+$ SET tp05:cache:trafic:1995-07-02 750
+OK
+$ SET tp05:cache:trafic:1995-07-02 760
+OK
+$ GET tp05:cache:trafic:1995-07-02
+760
+$ DEL tp05:cache:trafic:1995-07-02
+1
+$ GET tp05:cache:trafic:1995-07-02
+(nil)
+
+La valeur lue après suppression est (nil), pas la chaîne "0". Redis ne renvoie
+pas 0 pour une clé absente : 0 serait une valeur légitime (un trafic nul). Le
+"1" affiché par DEL signifie qu'une clé a bien été supprimée. La clé
+tp05:cache:trafic:1995-07-01, elle, existe toujours : TTL -1.
+
+Exercice 3 — Observer une expiration
+-------------------------------------
+$ SET tp05:ttl:demo 1050 EX 5
+OK
+$ GET tp05:ttl:demo
+1050
+$ TTL tp05:ttl:demo
+5
+$ sleep 6
+$ GET tp05:ttl:demo
+(nil)
+$ TTL tp05:ttl:demo
+-2
+
+Lecture du TTL :
+- 5 (positif) : la clé existe et expire dans 5 secondes ;
+- -1 : la clé existe sans expiration ;
+- -2 : la clé n'existe plus (elle a expiré ici).
+(nil) après expiration ne veut pas dire « trafic zéro » : la donnée n'est plus
+dans Redis.
+
+Exercice 4 — Options EX et NX
+------------------------------
+$ SET tp05:ttl:reecriture 1050 EX 60
+OK
+$ TTL tp05:ttl:reecriture
+60
+$ SET tp05:ttl:reecriture 1100
+OK
+$ GET tp05:ttl:reecriture
+1100
+$ TTL tp05:ttl:reecriture
+-1
+
+Un SET ordinaire remplace la valeur ET supprime l'ancienne échéance : le TTL
+repasse à -1. Pour garder une copie temporaire, il faut redonner EX.
+
+$ DEL tp05:ttl:condition
+0
+$ SET tp05:ttl:condition 1050 NX EX 60
+OK
+$ SET tp05:ttl:condition 9999 NX EX 60
+(nil)
+$ GET tp05:ttl:condition
+1050
+
+NX n'écrit que si la clé n'existe pas. Le premier SET crée la clé ; le second
+échoue (nil) et n'écrase rien : GET lit toujours 1050. Le DEL initial renvoie 0
+car la clé n'existait pas encore.
+
+Exercice 5 — Incrémenter un compteur
+-------------------------------------
+$ DEL tp05:visites:tableau
+0
+$ INCR tp05:visites:tableau
+1
+$ INCR tp05:visites:tableau
+2
+$ INCRBY tp05:visites:tableau 3
+5
+$ GET tp05:visites:tableau
+5
+
+Le compteur vaut 5. Deux appels INCR partant de 5 donnent 6 puis 7 (vérifié) :
+chaque INCR est atomique côté Redis, donc aucune visite n'est perdue, même avec
+plusieurs clients. Avec GET puis SET, deux clients lisant 5 écriraient tous les
+deux 6 : une visite serait perdue.
+
+Exercice 6 — Utiliser un hash Redis
+------------------------------------
+$ DEL tp05:fiche:1995-07-01
+0
+$ HSET tp05:fiche:1995-07-01 requetes 1050 source nasa
+2
+$ TYPE tp05:fiche:1995-07-01
+hash
+$ HGET tp05:fiche:1995-07-01 requetes
+1050
+$ HINCRBY tp05:fiche:1995-07-01 requetes 10
+1060
+$ HGETALL tp05:fiche:1995-07-01
+requetes
+1060
+source
+nasa
+
+Le hash est adressé par le nom de la clé, pas par une valeur de champ. Pour
+lister les jours au-dessus de 1500 requêtes, il faudrait parcourir toutes les
+clés et tous les hashs : ce n'est pas l'accès prévu. Un modèle document
+(MongoDB) convient mieux : un document par jour avec un champ `requetes` et un
+index, puis `db.trafic.find({ requetes: { $gt: 1500 } })`. En Redis, l'équivalent
+adapté serait un sorted set : `ZADD trafic 1050 1995-07-01` puis
+`ZRANGEBYSCORE trafic (1500 +inf`.
+
+Exercice 7 — Choisir un modèle selon les accès
+-----------------------------------------------
+(A) Session qui expire → clé-valeur.
+    Structure : clé `session:<id>` (string ou hash), valeur = utilisateur et
+    quelques champs, avec `EX <durée>` ou `EXPIRE`. Accès unique par identifiant,
+    et l'expiration est native : Redis supprime la session sans tâche de
+    nettoyage applicative.
+
+(B) Produits aux attributs variables → documents.
+    Structure : une collection `produits`, un document par produit
+    `{ _id, nom, categorie, prix, attributs: { ... } }`. Les champs peuvent
+    différer d'un produit à l'autre et être imbriqués ; on filtre par catégorie
+    ou par prix avec un index, comme dans le TP04.
+
+(C) Mesures par capteur et par jour → colonnes larges.
+    Structure : table `mesures`, clé de partition `(capteur_id, jour)`, colonnes
+    de clustering `(horodatage)` triées en ordre croissant. Une partition
+    contient toutes les mesures d'un capteur pour un jour, et une lecture
+    `WHERE capteur_id = ... AND jour = ...` parcourt les mesures dans l'ordre
+    chronologique prévu par le schéma, sans tri supplémentaire.
+
+(D) Liens entre chercheurs et publications → graphe.
+    Structure : nœuds `Chercheur` et `Publication`, relations `A_Ecrit` (un
+    chercheur → une publication) et `CITE` (une publication → une autre). On
+    suit les liens à plusieurs degrés (co-auteurs, citations de citations) sans
+    jointures répétées.
+
+Justification générale : le modèle se choisit d'après l'accès principal, pas
+d'après la forme des données. Redis est « en mémoire » (où la donnée active est
+servie) et « clé-valeur » (comment elle est adressée) : les deux notions sont
+indépendantes.
+
+Exercice 8 — Deux répliques, une seule place (CAP)
+---------------------------------------------------
+Pendant la partition, A et B ne peuvent pas garantir ensemble cohérence (C) et
+disponibilité (A) pour la même opération.
+
+1. Politique 1 — un seul site confirme.
+   - Site A : la demande est confirmée, la place est réservée.
+   - Site B : la demande est refusée ou mise en attente, car B ne connaît pas
+     l'état fiable ; l'utilisateur de B voit une erreur ou un « réessayez plus
+     tard ».
+   - Garantie privilégiée : la cohérence (CP). Aucune double réservation, mais
+     B n'est pas disponible pour cette opération.
+
+   Politique 2 — chaque site confirme localement.
+   - Site A : confirme la réservation selon sa copie.
+   - Site B : confirme aussi la réservation selon sa copie.
+   - Les deux personnes croient avoir la dernière place : au retour du réseau,
+     l'état est incohérent (surréservation). Il faut annuler ou compenser une
+     réservation.
+   - Garantie privilégiée : la disponibilité (AP). L'utilisateur de B voit un
+     succès immédiat, mais ce succès peut être invalidé ensuite.
+
+2. Pour un compteur public de consultations, afficher temporairement deux
+   nombres différents sur A et B est acceptable : c'est un indicateur
+   approximatif, pas une décision transactionnelle. Pour ne pas compter deux
+   fois le même événement lors de la réconciliation, chaque événement doit
+   porter un identifiant unique (idempotency key) : chaque site enregistre les
+   identifiants déjà vus (ensemble Redis `SADD`, ou index unique MongoDB), puis
+   on additionne les compteurs par site en ignorant les doublons.
+
+3. Le TTL ne suffit pas à assurer la cohérence : il ne transporte aucune
+   information entre les sites et n'arbitre aucune écriture. Deux copies
+   peuvent expirer à des moments différents, être recréées à partir d'une
+   source déjà modifiée, ou être relues avant expiration avec une valeur
+   périmée. Le TTL règle seulement la fraîcheur locale d'une copie ; il ne dit
+   ni quelle version est la bonne, ni comment réconcilier A et B après la
+   coupure. Il faut un protocole de cohérence (quorum, version, journal de
+   réplication) en plus du TTL.
+
+Exercice 9 — Lire, relire à la source, remettre en cache
+----------------------------------------------------------
+$ DEL tp05:demo:trafic:1995-07-01
+0
+$ GET tp05:demo:trafic:1995-07-01
+(nil)
+$ SET tp05:demo:trafic:1995-07-01 1050 EX 30
+OK
+$ GET tp05:demo:trafic:1995-07-01
+1050
+$ TTL tp05:demo:trafic:1995-07-01
+30
+
+La première lecture est un cache miss : Redis ne contient rien. Après SET, la
+lecture suivante est un cache hit et renvoie 1050. Après expiration (TTL -2),
+GET renvoie (nil) : l'application doit alors relire la donnée de référence dans
+MongoDB, puis remettre le résultat en cache avec un nouveau `SET ... EX 30`.
+
+Trajet d'une lecture pour une date :
+
+  Tableau de bord
+        |
+        v
+  GET tp05:demo:trafic:<date>  --- hit (valeur présente) ----------> afficher
+        |
+        | miss ((nil) ou TTL -2)
+        v
+  MongoDB (source de référence) : lire le trafic de la date
+        |
+        v
+  SET tp05:demo:trafic:<date> <valeur> EX 30
+        |
+        v
+  afficher la valeur
+
+La donnée de référence reste dans MongoDB (ou HDFS/le résultat du TP02). Redis
+accélère les lectures répétées pendant la durée du TTL. La copie peut être
+décalée par rapport à la source dès que celle-ci change avant l'expiration :
+pendant au plus 30 secondes ici, le tableau de bord peut afficher l'ancienne
+valeur. C'est le compromis classique du cache-aside : lectures rapides, mais
+fraîcheur bornée par le TTL (ou invalidation explicite à chaque écriture).
+
+Rôle de Redis dans le tableau de bord
+--------------------------------------
+Redis sert de cache en mémoire pour les indicateurs déjà calculés, afin que les
+lectures répétées d'une même journée ne repartent pas vers MongoDB ou Hadoop.
+Il ne remplace pas la source de référence : il en garde une copie temporaire,
+avec un TTL qui borne la fraîcheur acceptée. Son intérêt est donc la vitesse de
+lecture et l'absorption des pics de consultation, au prix d'une possible
+divergence temporaire avec la source.
